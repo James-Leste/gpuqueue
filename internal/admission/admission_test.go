@@ -1,6 +1,10 @@
 package admission
 
-import "testing"
+import (
+	"fmt"
+	"slices"
+	"testing"
+)
 
 func twoNodesWith4FreeGPUs() []Node {
 	return []Node{
@@ -143,5 +147,238 @@ func TestDecide(t *testing.T) {
 				t.Errorf("Decides(%+v, %+v) = %+v, want %+v", tt.job, tt.queue, got, tt.want)
 			}
 		})
+	}
+}
+
+// nodesWithFree builds nodes named n1, n2, ... with the given free GPU counts.
+func nodesWithFree(free ...int) []Node {
+	var nodes []Node
+	for i, f := range free {
+		nodes = append(nodes, Node{Name: fmt.Sprintf("n%d", i+1), FreeGPUs: f})
+	}
+	return nodes
+}
+
+func TestUpdateNodes(t *testing.T) {
+	tests := []struct {
+		name  string
+		job   Job
+		nodes []Node
+		want  []Node
+	}{
+		{
+			name:  "two 4-GPU pods use up one node each",
+			job:   Job{Name: "two-pods-4-gpus", Pods: 2, GPUsPerPod: 4},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(0, 0),
+		},
+		{
+			name:  "one 4-GPU pod uses only the first node",
+			job:   Job{Name: "one-pod-4-gpus", Pods: 1, GPUsPerPod: 4},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(0, 4),
+		},
+		{
+			name:  "job takes only the GPUs it needs from a node with extra room",
+			job:   Job{Name: "one-pod-2-gpus", Pods: 1, GPUsPerPod: 2},
+			nodes: nodesWithFree(8),
+			want:  nodesWithFree(6),
+		},
+		{
+			name:  "several pods share one node",
+			job:   Job{Name: "two-pods-3-gpus", Pods: 2, GPUsPerPod: 3},
+			nodes: nodesWithFree(8),
+			want:  nodesWithFree(2),
+		},
+		{
+			name:  "pods move on to the next node once the first is full",
+			job:   Job{Name: "three-pods-2-gpus", Pods: 3, GPUsPerPod: 2},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(0, 2),
+		},
+		{
+			name:  "leftover GPUs too small for a pod stay free",
+			job:   Job{Name: "two-pods-3-gpus", Pods: 2, GPUsPerPod: 3},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(1, 1),
+		},
+		{
+			name:  "a node without room for a pod is skipped and left unchanged",
+			job:   Job{Name: "one-pod-4-gpus", Pods: 1, GPUsPerPod: 4},
+			nodes: nodesWithFree(2, 8),
+			want:  nodesWithFree(2, 4),
+		},
+		{
+			name:  "a job too big for any node leaves all nodes unchanged",
+			job:   Job{Name: "one-pod-8-gpus", Pods: 1, GPUsPerPod: 8},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(4, 4),
+		},
+		{
+			name:  "a job that only partly fits leaves all nodes unchanged",
+			job:   Job{Name: "three-pods-4-gpus", Pods: 3, GPUsPerPod: 4},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(4, 4),
+		},
+		{
+			name:  "an invalid job with zero GPUs per pod leaves all nodes unchanged",
+			job:   Job{Name: "zero-gpus", Pods: 2, GPUsPerPod: 0},
+			nodes: nodesWithFree(4, 4),
+			want:  nodesWithFree(4, 4),
+		},
+		{
+			name:  "an empty cluster stays empty",
+			job:   Job{Name: "no-nodes", Pods: 1, GPUsPerPod: 1},
+			nodes: nodesWithFree(),
+			want:  nodesWithFree(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := slices.Clone(tt.nodes)
+			got := updateNodes(tt.job, tt.nodes)
+			if !slices.Equal(tt.nodes, before) {
+				t.Errorf("updateNodes modified its input: got %+v, want %+v", tt.nodes, before)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("updateNodes(%+v) on %+v: nodes = %+v, want %+v", tt.job, tt.nodes, got, tt.want)
+			}
+		})
+	}
+}
+
+func admitted(job Job) Result {
+	return Result{Job: job, Decision: Decision{Admitted: true, Reason: ReasonAdmitted}}
+}
+
+func rejected(job Job, reason Reason) Result {
+	return Result{Job: job, Decision: Decision{Admitted: false, Reason: reason}}
+}
+
+func TestAdmitAll(t *testing.T) {
+	lowPriority := Job{Name: "low-priority", Pods: 2, GPUsPerPod: 4, Priority: 1}
+	highPriority := Job{Name: "high-priority", Pods: 2, GPUsPerPod: 4, Priority: 10}
+	firstSubmitted := Job{Name: "first-submitted", Pods: 2, GPUsPerPod: 4, Priority: 5}
+	secondSubmitted := Job{Name: "second-submitted", Pods: 2, GPUsPerPod: 4, Priority: 5}
+	twoPods4GPUs := Job{Name: "two-pods-4-gpus", Pods: 2, GPUsPerPod: 4, Priority: 5}
+	onePod4GPUs := Job{Name: "one-pod-4-gpus", Pods: 1, GPUsPerPod: 4, Priority: 5}
+	bigUrgent := Job{Name: "big-urgent", Pods: 1, GPUsPerPod: 8, Priority: 10}
+	smallBackground := Job{Name: "small-background", Pods: 1, GPUsPerPod: 4, Priority: 1}
+	partlyFits := Job{Name: "three-pods-4-gpus", Pods: 3, GPUsPerPod: 4, Priority: 10}
+	invalid := Job{Name: "zero-gpus", Pods: 2, GPUsPerPod: 0, Priority: 10}
+	priority1 := Job{Name: "a-priority-1", Pods: 1, GPUsPerPod: 1, Priority: 1}
+	priority5First := Job{Name: "b-priority-5", Pods: 1, GPUsPerPod: 1, Priority: 5}
+	priority10 := Job{Name: "c-priority-10", Pods: 1, GPUsPerPod: 1, Priority: 10}
+	priority5Second := Job{Name: "d-priority-5", Pods: 1, GPUsPerPod: 1, Priority: 5}
+
+	tests := []struct {
+		name  string
+		jobs  []Job
+		queue Queue
+		nodes []Node
+		want  []Result
+	}{
+		{
+			name:  "higher priority job is admitted first even when submitted later",
+			jobs:  []Job{lowPriority, highPriority},
+			queue: Queue{Name: "team-a", QuotaGPUs: 8},
+			nodes: nodesWithFree(4, 4, 4, 4),
+			want:  []Result{admitted(highPriority), rejected(lowPriority, ReasonInsufficientQuota)},
+		},
+		{
+			name:  "jobs with equal priority are decided in submission order",
+			jobs:  []Job{firstSubmitted, secondSubmitted},
+			queue: Queue{Name: "team-a", QuotaGPUs: 8},
+			nodes: nodesWithFree(4, 4, 4, 4),
+			want:  []Result{admitted(firstSubmitted), rejected(secondSubmitted, ReasonInsufficientQuota)},
+		},
+		{
+			name:  "mixed priorities are sorted highest first, keeping submission order for ties",
+			jobs:  []Job{priority1, priority5First, priority10, priority5Second},
+			queue: Queue{Name: "team-a", QuotaGPUs: 16},
+			nodes: nodesWithFree(4, 4),
+			want: []Result{
+				admitted(priority10),
+				admitted(priority5First),
+				admitted(priority5Second),
+				admitted(priority1),
+			},
+		},
+		{
+			name:  "an admitted job's GPUs are no longer available to later jobs",
+			jobs:  []Job{twoPods4GPUs, onePod4GPUs},
+			queue: Queue{Name: "team-a", QuotaGPUs: 16},
+			nodes: nodesWithFree(4, 4),
+			want:  []Result{admitted(twoPods4GPUs), rejected(onePod4GPUs, ReasonInsufficientCapacity)},
+		},
+		{
+			name:  "an admitted job's quota is no longer available to later jobs",
+			jobs:  []Job{twoPods4GPUs, onePod4GPUs},
+			queue: Queue{Name: "team-a", QuotaGPUs: 8},
+			nodes: nodesWithFree(4, 4, 4, 4),
+			want:  []Result{admitted(twoPods4GPUs), rejected(onePod4GPUs, ReasonInsufficientQuota)},
+		},
+		{
+			name:  "quota already used in the queue counts against new jobs",
+			jobs:  []Job{twoPods4GPUs, onePod4GPUs},
+			queue: Queue{Name: "team-a", QuotaGPUs: 16, UsedGPUs: 12},
+			nodes: nodesWithFree(4, 4),
+			want:  []Result{rejected(twoPods4GPUs, ReasonInsufficientQuota), admitted(onePod4GPUs)},
+		},
+		{
+			name:  "a smaller job is admitted behind a bigger job that cannot fit",
+			jobs:  []Job{bigUrgent, smallBackground},
+			queue: Queue{Name: "team-a", QuotaGPUs: 16},
+			nodes: nodesWithFree(4, 4),
+			want:  []Result{rejected(bigUrgent, ReasonInsufficientCapacity), admitted(smallBackground)},
+		},
+		{
+			name:  "a job that only partly fits takes no capacity from later jobs",
+			jobs:  []Job{partlyFits, twoPods4GPUs},
+			queue: Queue{Name: "team-a", QuotaGPUs: 16},
+			nodes: nodesWithFree(4, 4),
+			want:  []Result{rejected(partlyFits, ReasonInsufficientCapacity), admitted(twoPods4GPUs)},
+		},
+		{
+			name:  "an invalid job is reported and takes no quota or capacity",
+			jobs:  []Job{invalid, lowPriority},
+			queue: Queue{Name: "team-a", QuotaGPUs: 8},
+			nodes: nodesWithFree(4, 4),
+			want:  []Result{rejected(invalid, ReasonInvalidJob), admitted(lowPriority)},
+		},
+		{
+			name:  "no pending jobs produces no results",
+			jobs:  nil,
+			queue: Queue{Name: "team-a", QuotaGPUs: 16},
+			nodes: nodesWithFree(4, 4),
+			want:  nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := AdmitAll(tt.jobs, tt.queue, tt.nodes)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("AdmitAll(%+v, %+v, %+v)\n got: %+v\nwant: %+v", tt.jobs, tt.queue, tt.nodes, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAdmitAllDoesNotModifyInputs(t *testing.T) {
+	jobs := []Job{
+		{Name: "low-priority", Pods: 2, GPUsPerPod: 4, Priority: 1},
+		{Name: "high-priority", Pods: 2, GPUsPerPod: 4, Priority: 10},
+	}
+	nodes := nodesWithFree(4, 4)
+	jobsBefore := slices.Clone(jobs)
+	nodesBefore := slices.Clone(nodes)
+
+	AdmitAll(jobs, Queue{Name: "team-a", QuotaGPUs: 16}, nodes)
+
+	if !slices.Equal(jobs, jobsBefore) {
+		t.Errorf("jobs changed: got %+v, want %+v", jobs, jobsBefore)
+	}
+	if !slices.Equal(nodes, nodesBefore) {
+		t.Errorf("nodes changed: got %+v, want %+v", nodes, nodesBefore)
 	}
 }
