@@ -1,9 +1,5 @@
 package admission
 
-import (
-	"fmt"
-)
-
 type Node struct {
 	Name     string
 	FreeGPUs int
@@ -16,20 +12,49 @@ type Job struct {
 	Pods       int
 }
 
-func Fit(job Job, nodes []Node) bool {
+type Queue struct {
+	Name      string
+	QuotaGPUs int
+	UsedGPUs  int
+}
+
+type Reason string
+
+const (
+	ReasonInvalidJob           Reason = "InvalidJob"
+	ReasonAdmitted             Reason = "Admitted"
+	ReasonInsufficientCapacity Reason = "InsufficientCapacity"
+	ReasonInsufficientQuota    Reason = "InsufficientQuota"
+)
+
+type Decision struct {
+	Admitted bool
+	Reason   Reason
+}
+
+func Fits(job Job, nodes []Node) bool {
 	if job.GPUsPerPod <= 0 || job.Pods <= 0 {
-		fmt.Printf("No pod needs to be assigned for the job.\n")
 		return false
 	}
 	podsLeft := job.Pods
 	for _, node := range nodes {
 		podsLeft -= node.FreeGPUs / job.GPUsPerPod
 		if podsLeft <= 0 {
-			fmt.Printf("Job %v Scheduled succeeded\n", job.Name)
 			return true
 		}
 	}
-	fmt.Printf("Job %v Scheduled failed\n", job.Name)
 	return false
-	
+}
+
+func Decide(job Job, queue Queue, nodes []Node) Decision {
+	if job.GPUsPerPod <= 0 || job.Pods <= 0 {
+		return Decision{false, ReasonInvalidJob}
+	}
+	if queue.QuotaGPUs-queue.UsedGPUs < job.GPUsPerPod*job.Pods {
+		return Decision{false, ReasonInsufficientQuota}
+	}
+	if !Fits(job, nodes) {
+		return Decision{false, ReasonInsufficientCapacity}
+	}
+	return Decision{true, ReasonAdmitted}
 }
