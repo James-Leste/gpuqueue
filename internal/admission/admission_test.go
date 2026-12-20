@@ -195,6 +195,18 @@ func TestUpdateNodes(t *testing.T) {
 			want:  nodesWithFree(2, 4),
 		},
 		{
+			name:  "a pod goes on the node with the least room that still fits",
+			job:   Job{Name: "one-pod-4-gpus", Pods: 1, GPUsPerPod: 4},
+			nodes: nodesWithFree(8, 4),
+			want:  nodesWithFree(8, 0),
+		},
+		{
+			name:  "each pod is placed on the tightest node available at that moment",
+			job:   Job{Name: "three-pods-2-gpus", Pods: 3, GPUsPerPod: 2},
+			nodes: nodesWithFree(6, 4, 2),
+			want:  nodesWithFree(6, 0, 0),
+		},
+		{
 			name:  "a job too big for any node leaves all nodes unchanged",
 			job:   Job{Name: "one-pod-8-gpus", Pods: 1, GPUsPerPod: 8},
 			nodes: nodesWithFree(4, 4),
@@ -256,6 +268,8 @@ func TestAdmitAll(t *testing.T) {
 	priority5First := Job{Name: "b-priority-5", Pods: 1, GPUsPerPod: 1, Priority: 5}
 	priority10 := Job{Name: "c-priority-10", Pods: 1, GPUsPerPod: 1, Priority: 10}
 	priority5Second := Job{Name: "d-priority-5", Pods: 1, GPUsPerPod: 1, Priority: 5}
+	smallUrgent := Job{Name: "small-urgent", Pods: 1, GPUsPerPod: 4, Priority: 10}
+	bigLater := Job{Name: "big-later", Pods: 1, GPUsPerPod: 8, Priority: 5}
 
 	tests := []struct {
 		name  string
@@ -333,6 +347,13 @@ func TestAdmitAll(t *testing.T) {
 			want:  []Result{rejected(invalid, ReasonInvalidJob), admitted(lowPriority)},
 		},
 		{
+			name:  "best fit leaves the big node free so a later large job still fits",
+			jobs:  []Job{smallUrgent, bigLater},
+			queue: Queue{Name: "team-a", QuotaGPUs: 16},
+			nodes: nodesWithFree(8, 4),
+			want:  []Result{admitted(smallUrgent), admitted(bigLater)},
+		},
+		{
 			name:  "no pending jobs produces no results",
 			jobs:  nil,
 			queue: Queue{Name: "team-a", QuotaGPUs: 16},
@@ -368,3 +389,51 @@ func TestAdmitAllDoesNotModifyInputs(t *testing.T) {
 		t.Errorf("nodes changed: got %+v, want %+v", nodes, nodesBefore)
 	}
 }
+
+// func TestBestFitNode(t *testing.T) {
+// 	node1 := Node{"n1", 4}
+// 	node2 := Node{"n2", 2}
+// 	node3 := Node{"n3", 1}
+//
+// 	test := []struct {
+// 		name     string
+// 		nodes    []Node
+// 		gpu      int
+// 		wantNode Node
+// 		wantBool bool
+// 	}{
+// 		{
+// 			"2 GPU job fits in a node where 2 GPUs are available without looking for bigger nodes.",
+// 			[]Node{node1, node2, node3},
+// 			2,
+// 			node2,
+// 			true,
+// 		},
+// 		{
+// 			"5 GPU job can't fit in to a (1, 2, 4) node cluster.",
+// 			[]Node{node1, node2, node3},
+// 			5,
+// 			Node{},
+// 			false,
+// 		},
+// 		{
+// 			"3 GPU job fits in a node where 4 GPUs in a (1, 2, 4) cluster",
+// 			[]Node{node1, node2, node3},
+// 			3,
+// 			node1,
+// 			true,
+// 		},
+// 	}
+// 	for _, tt := range test {
+// 		t.Run(tt.name, func(t *testing.T) {
+// 			gotNode, gotBool := bestFitNode(tt.nodes, tt.gpu)
+// 			if gotNode != tt.wantNode {
+// 				t.Errorf("bestFitNode(%+v, %+v)\n got: %+v\nwant: %+v", tt.nodes, tt.gpu, gotNode, tt.wantNode)
+// 			}
+// 			if gotBool != tt.wantBool {
+// 				t.Errorf("bestFitNode(%+v, %+v)\n got: %+v\nwant: %+v", tt.nodes, tt.gpu, gotBool, tt.wantBool)
+// 			}
+// 		})
+// 	}
+//
+// }

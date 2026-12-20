@@ -87,19 +87,35 @@ func Decide(job Job, queue Queue, nodes []Node) Decision {
 	return Decision{true, ReasonAdmitted}
 }
 
-// updateNodes returns a copy of nodes with job's Pods placed on it, filling
-// nodes in order (first fit). If job doesn't fit, the copy is unchanged.
-// nodes itself is never modified.
+// // bestFitNode finds the smallest capable node for the GPU count.
+// func bestFitNode(nodes []Node, gpu int) (Node, bool) {
+// 	fmt.Println(sortedNodes)
+// 	return Node{}, true
+// }
+
+// updateNodes returns a copy of nodes, in the same order, with job's Pods
+// placed on it. Each Pod goes on the node with the fewest free GPUs that
+// still fits it (best fit); ties go to the earlier node. If job doesn't fit,
+// the copy is unchanged. nodes itself is never modified.
 func updateNodes(job Job, nodes []Node) []Node {
 	nodes = slices.Clone(nodes)
+
+	order := make([]int, len(nodes))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Compare(nodes[a].FreeGPUs, nodes[b].FreeGPUs)
+	})
+
 	if Fits(job, nodes) {
 		remainingPods := job.Pods
-		for i, node := range nodes {
-			podsAllocated := min(node.FreeGPUs/job.GPUsPerPod, remainingPods)
+		for _, i := range order {
+			podsAllocated := min(nodes[i].FreeGPUs/job.GPUsPerPod, remainingPods)
 			remainingPods -= podsAllocated
 			nodes[i].FreeGPUs -= job.GPUsPerPod * podsAllocated
 			if remainingPods <= 0 {
-				break
+				return nodes
 			}
 		}
 	}
