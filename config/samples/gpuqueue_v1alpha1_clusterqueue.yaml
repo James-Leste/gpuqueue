@@ -1,0 +1,9 @@
+apiVersion: gpuqueue.dev/v1alpha1
+kind: ClusterQueue
+metadata:
+  labels:
+    app.kubernetes.io/name: gpuqueue
+    app.kubernetes.io/managed-by: kustomize
+  name: clusterqueue-sample
+spec:
+  # TODO(user): Add fields here

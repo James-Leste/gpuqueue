@@ -26,5 +26,6 @@
 !Dockerfile
 !.custom-gcl.yml
 !config/**
+!hack/**
 # ...even if they are in subdirectories
 !*/

@@ -1,0 +1,5 @@
+## Append samples of your project ##
+resources:
+- gpuqueue_v1alpha1_clusterqueue.yaml
+- gpuqueue_v1alpha1_gpujob.yaml
+# +kubebuilder:scaffold:manifestskustomizesamples
