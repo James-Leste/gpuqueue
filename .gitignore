@@ -14,11 +14,11 @@
 !go.sum
 !go.mod
 
-!README.md
+!*.md
 !LICENSE
 
 !Makefile
-!.github/workflows/*
+!.github/workflows/*.yml
 !.golangci.yml
 
 # ...even if they are in subdirectories
