@@ -106,7 +106,7 @@ GPUJob team-a/train-llm is waiting: InsufficientCapacity
 
 ## Quick start
 
-Requirements: Go 1.25+, Docker, [kind](https://kind.sigs.k8s.io/) and kubectl.
+Requirements: Go 1.26+, Docker, [kind](https://kind.sigs.k8s.io/) and kubectl.
 No GPUs are needed: the demo advertises fake `nvidia.com/gpu` capacity on kind
 nodes.
 

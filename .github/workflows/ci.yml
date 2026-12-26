@@ -53,6 +53,6 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Run tests
-        run: go test -race -count=1 -coverprofile=coverage.out ./...
+        run: make test
       - name: Coverage summary
-        run: go tool cover -func=coverage.out | tail -n 1
+        run: go tool cover -func=cover.out | tail -n 1

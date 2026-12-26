@@ -21,5 +21,10 @@
 !.github/workflows/*.yml
 !.golangci.yml
 
+!PROJECT
+!.dockerignore
+!Dockerfile
+!.custom-gcl.yml
+!config/**
 # ...even if they are in subdirectories
 !*/
